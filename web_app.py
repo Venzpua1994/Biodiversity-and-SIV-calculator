@@ -2,9 +2,29 @@ import streamlit as st
 import numpy as np
 import pandas as pd
 
-st.set_page_config(page_title="Biodiversity & IVI Calculator", layout="wide")
-st.title("🌿 Biodiversity & Species Importance Value (IVI) Calculator")
+st.set_page_config(page_title="Biodiversity and SIV Calculator", layout="wide")
+st.title("🌿 Biodiversity and SIV Calculator")
 st.caption("Created by **Venzer Jay P. Penute**")
+
+with st.expander("📐 View Ecological Formulas Used"):
+    st.markdown("""
+    **Community-Level Indices:**
+    * **Total Individuals ($N$):** $\\sum n_i$
+    * **Species Richness ($S$):** Total number of unique species present
+    * **Shannon's Diversity Index ($H'$):** $-\\sum (p_i \\cdot \\ln(p_i))$, where $p_i = n_i / N$
+    * **Pielou's Evenness ($J'$):** $H' / \\ln(S)$
+    * **Simpson's Index of Dominance ($D$):** $\\sum (p_i)^2$
+
+    **Species-Level & SIV Formulas:**
+    * **Abundance ($A$):** $\\frac{\\text{Total individuals of species}}{\\text{Number of plots where species occurred}}$
+    * **Relative Abundance ($RA$):** $\\left(\\frac{A_i}{\\sum A}\\right) \\times 100$  *(Community Proportion: $\\frac{n_i}{N} \\times 100$)*
+    * **Density ($De$):** $\\frac{\\text{Total individuals of species}}{\\text{Total number of plots sampled}}$
+    * **Relative Density ($RD$):** $\\left(\\frac{De_i}{\\sum De}\\right) \\times 100$
+    * **Frequency ($F$):** $\\left(\\frac{\\text{Plots where species occurred}}{\\text{Total plots sampled}}\\right) \\times 100$
+    * **Relative Frequency ($RF$):** $\\left(\\frac{F_i}{\\sum F}\\right) \\times 100$
+    * **Relative Dominance ($RDo$):** $\\left(\\frac{\\text{Basal area of species}}{\\text{Total basal area}}\\right) \\times 100$
+    * **Species Importance Value ($SIV$):** $RD + RF + RDo$ *(or $RD + RF + RA$ when basal area is 0)*
+    """)
 
 def analyze_biodiversity(df):
     df = df.dropna(subset=['plot_id', 'species', 'count'])
@@ -13,6 +33,7 @@ def analyze_biodiversity(df):
         df['basal_area'] = pd.to_numeric(df['basal_area'], errors='coerce').fillna(0)
 
     total_plots = df['plot_id'].nunique()
+    total_community_ind = df['count'].sum()
     has_basal = 'basal_area' in df.columns and df['basal_area'].sum() > 0
 
     species_stats = []
@@ -23,6 +44,7 @@ def analyze_biodiversity(df):
 
         plots_present = group[group['count'] > 0]['plot_id'].nunique()
         abundance = total_ind / plots_present
+        comm_rel_abundance = (total_ind / total_community_ind) * 100
         density = total_ind / total_plots
         frequency = (plots_present / total_plots) * 100
         basal = group['basal_area'].sum() if has_basal else 0
@@ -30,7 +52,9 @@ def analyze_biodiversity(df):
         species_stats.append({
             'Species': sp,
             'Individuals': int(total_ind),
+            'Plots_Present': int(plots_present),
             'Abundance': round(abundance, 4),
+            'Comm_Rel_Abundance (%)': round(comm_rel_abundance, 2),
             'Density': round(density, 4),
             'Frequency (%)': round(frequency, 2),
             'Basal_Area': round(basal, 4),
@@ -46,9 +70,9 @@ def analyze_biodiversity(df):
 
     if has_basal:
         sp_df['Rel_Dominance (%)'] = ((sp_df['Basal_Area'] / sp_df['Basal_Area'].sum()) * 100).round(2)
-        sp_df['IVI'] = (sp_df['Rel_Density (%)'] + sp_df['Rel_Frequency (%)'] + sp_df['Rel_Dominance (%)']).round(2)
+        sp_df['SIV'] = (sp_df['Rel_Density (%)'] + sp_df['Rel_Frequency (%)'] + sp_df['Rel_Dominance (%)']).round(2)
     else:
-        sp_df['IVI'] = (sp_df['Rel_Density (%)'] + sp_df['Rel_Frequency (%)'] + sp_df['Rel_Abundance (%)']).round(2)
+        sp_df['SIV'] = (sp_df['Rel_Density (%)'] + sp_df['Rel_Frequency (%)'] + sp_df['Rel_Abundance (%)']).round(2)
 
     N = sp_df['Individuals'].sum()
     S = len(sp_df)
@@ -66,7 +90,7 @@ def analyze_biodiversity(df):
         'Index of Dominance (D)': round(dominance_D, 4),
     }
 
-    return community_summary, sp_df.sort_values(by='IVI', ascending=False)
+    return community_summary, sp_df.sort_values(by='SIV', ascending=False)
 
 st.sidebar.header("Data Input")
 input_mode = st.sidebar.radio("Choose input method:", ["Edit Table Manually", "Upload CSV File"])
@@ -97,17 +121,17 @@ if summary and sp_table is not None:
     for col, (metric, val) in zip(cols, summary.items()):
         col.metric(label=metric, value=val)
 
-    st.subheader("3. Species Metrics & Importance Value Index (IVI)")
+    st.subheader("3. Species Metrics & Species Importance Value (SIV)")
     st.dataframe(sp_table, use_container_width=True, hide_index=True)
 
-    st.subheader("4. IVI Comparison Chart")
-    st.bar_chart(sp_table.set_index('Species')['IVI'])
+    st.subheader("4. SIV Comparison Chart")
+    st.bar_chart(sp_table.set_index('Species')['SIV'])
 
     csv_export = sp_table.to_csv(index=False).encode('utf-8')
     st.download_button(
         label="📥 Download Results as CSV",
         data=csv_export,
-        file_name="biodiversity_ivi_results.csv",
+        file_name="biodiversity_siv_results.csv",
         mime="text/csv",
     )
 
