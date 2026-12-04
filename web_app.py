@@ -22,12 +22,12 @@ with st.expander("📐 View Ecological Formulas Used"):
     * **Relative Density ($RD$):** $\\left(\\frac{De_i}{\\sum De}\\right) \\times 100$
     * **Frequency ($F$):** $\\left(\\frac{\\text{Plots where species occurred}}{\\text{Total plots sampled}}\\right) \\times 100$
     * **Relative Frequency ($RF$):** $\\left(\\frac{F_i}{\\sum F}\\right) \\times 100$
-    * **Dominance ($Do$):** $\\frac{\\text{Total basal area of species}}{\\text{Total number of plots sampled}}$
+    * **Dominance ($Do$):** $\\frac{\\text{Total basal area of species}}{\\text{Total number of plots sampled}}$ *(or $p_i^2 = (n_i / N)^2$ when basal area is 0)*
     * **Relative Dominance ($RDo$):** $\\left(\\frac{Do_i}{\\sum Do}\\right) \\times 100$
-    * **Species Importance Value ($SIV$):** $RD + RF + RDo$ *(or $RD + RF + RA$ when Basal Area is not included)*
+    * **Species Importance Value ($SIV$):** $RD + RF + RDo$ *(or $RD + RF + RA$ when basal area is 0)*
     """)
 
-def analyze_biodiversity(df, total_plots, use_basal):
+def analyze_biodiversity(df, total_plots):
     if df is None or df.empty:
         return None, None
 
@@ -36,13 +36,13 @@ def analyze_biodiversity(df, total_plots, use_basal):
     df = df[df['Species'] != '']
     df['Individuals'] = pd.to_numeric(df['Individuals'], errors='coerce').fillna(0)
 
-    if use_basal and 'Basal_Area' in df.columns:
+    if 'Basal_Area' in df.columns:
         df['Basal_Area'] = pd.to_numeric(df['Basal_Area'], errors='coerce').fillna(0)
-        has_basal = df['Basal_Area'].sum() > 0
     else:
         df['Basal_Area'] = 0.0
-        has_basal = False
 
+    has_basal = df['Basal_Area'].sum() > 0
+    total_community_ind = df['Individuals'].sum()
     species_stats = []
 
     for sp, group in df.groupby('Species'):
@@ -54,22 +54,20 @@ def analyze_biodiversity(df, total_plots, use_basal):
         abundance = total_ind / plots_present
         density = total_ind / total_plots
         frequency = (plots_present / total_plots) * 100
-        basal = group['Basal_Area'].sum() if has_basal else 0
-        dominance = basal / total_plots if has_basal else 0
+        basal = group['Basal_Area'].sum()
+        # Uses Basal Area / Total Plots when Basal Area is entered; falls back to (ni/N)^2 for count-only surveys
+        dominance = (basal / total_plots) if has_basal else ((total_ind / total_community_ind) ** 2)
 
-        row_dict = {
+        species_stats.append({
             'Species': sp,
             'Individuals': int(total_ind),
             'Plots_Present': int(plots_present),
             'Abundance': round(abundance, 4),
             'Density': round(density, 4),
             'Frequency (%)': round(frequency, 2),
-        }
-        if has_basal:
-            row_dict['Basal_Area'] = round(basal, 4)
-            row_dict['Dominance'] = round(dominance, 4)
-
-        species_stats.append(row_dict)
+            'Basal_Area': round(basal, 4),
+            'Dominance': round(dominance, 4),
+        })
 
     sp_df = pd.DataFrame(species_stats)
     if sp_df.empty:
@@ -78,9 +76,9 @@ def analyze_biodiversity(df, total_plots, use_basal):
     sp_df['Rel_Abundance (%)'] = ((sp_df['Abundance'] / sp_df['Abundance'].sum()) * 100).round(2)
     sp_df['Rel_Density (%)'] = ((sp_df['Density'] / sp_df['Density'].sum()) * 100).round(2)
     sp_df['Rel_Frequency (%)'] = ((sp_df['Frequency (%)'] / sp_df['Frequency (%)'].sum()) * 100).round(2)
+    sp_df['Rel_Dominance (%)'] = ((sp_df['Dominance'] / sp_df['Dominance'].sum()) * 100).round(2)
 
     if has_basal:
-        sp_df['Rel_Dominance (%)'] = ((sp_df['Dominance'] / sp_df['Dominance'].sum()) * 100).round(2)
         sp_df['SIV'] = (sp_df['Rel_Density (%)'] + sp_df['Rel_Frequency (%)'] + sp_df['Rel_Dominance (%)']).round(2)
     else:
         sp_df['SIV'] = (sp_df['Rel_Density (%)'] + sp_df['Rel_Frequency (%)'] + sp_df['Rel_Abundance (%)']).round(2)
@@ -106,8 +104,10 @@ def analyze_biodiversity(df, total_plots, use_basal):
 # --- PLOT CONTROLS ---
 if 'num_plots' not in st.session_state:
     st.session_state.num_plots = 3
+if 'clear_data' not in st.session_state:
+    st.session_state.clear_data = False
 
-col_b1, col_b2, col_b3 = st.columns([1.1, 1.3, 4.5])
+col_b1, col_b2, col_b3, col_b4 = st.columns([1.1, 1.3, 1.4, 3.5])
 with col_b1:
     if st.button("➕ Add Plot"):
         st.session_state.num_plots += 1
@@ -115,10 +115,13 @@ with col_b2:
     if st.session_state.num_plots > 1 and st.button("➖ Remove Plot"):
         st.session_state.num_plots -= 1
 with col_b3:
-    include_basal = st.checkbox("Include Basal Area column (for tree/woody plant surveys)", value=False)
+    if st.button("🗑️ Clear Sample"):
+        st.session_state.clear_data = True
+with col_b4:
+    include_basal = st.checkbox("Show Basal Area input column", value=True)
 
 st.subheader("1. Species Enumeration per Plot")
-st.caption("List the species found in each plot along with their number of individuals. Click the '+' row at the bottom of any plot table to add more species.")
+st.caption("List the species found in each plot along with their number of individuals (and Basal Area if applicable). Click '+' at the bottom of any plot to add more rows.")
 
 sample_plots = {
     1: pd.DataFrame({'Species': ['Narra', 'Lauan'], 'Individuals': list((10, 25)), 'Basal_Area': [1.2, 3.4]}),
@@ -133,10 +136,13 @@ for start_idx in range(1, st.session_state.num_plots + 1, 3):
         plot_num = start_idx + offset
         with col:
             st.markdown(f"#### 📍 Plot {plot_num}")
-            initial_df = sample_plots.get(
-                plot_num,
-                pd.DataFrame({'Species': [''], 'Individuals': list((0,)), 'Basal_Area': [0.0]})
-            ).copy()
+            if st.session_state.clear_data:
+                initial_df = pd.DataFrame({'Species': [''], 'Individuals': list((0,)), 'Basal_Area': [0.0]})
+            else:
+                initial_df = sample_plots.get(
+                    plot_num,
+                    pd.DataFrame({'Species': [''], 'Individuals': list((0,)), 'Basal_Area': [0.0]})
+                ).copy()
 
             if not include_basal:
                 initial_df = initial_df[['Species', 'Individuals']]
@@ -145,7 +151,7 @@ for start_idx in range(1, st.session_state.num_plots + 1, 3):
                 initial_df,
                 num_rows="dynamic",
                 use_container_width=True,
-                key=f"plot_editor_{plot_num}_{include_basal}"
+                key=f"plot_editor_{plot_num}_{include_basal}_{st.session_state.clear_data}"
             )
             edited['Plot'] = f"Plot {plot_num}"
             all_plot_dfs.append(edited)
@@ -153,7 +159,7 @@ for start_idx in range(1, st.session_state.num_plots + 1, 3):
 combined_df = pd.concat(all_plot_dfs, ignore_index=True)
 
 # --- RESULTS SECTION ---
-summary, sp_table = analyze_biodiversity(combined_df, st.session_state.num_plots, include_basal)
+summary, sp_table = analyze_biodiversity(combined_df, st.session_state.num_plots)
 
 if summary and sp_table is not None:
     st.subheader("2. Community Diversity Indices")
@@ -174,6 +180,8 @@ if summary and sp_table is not None:
         file_name="biodiversity_siv_results.csv",
         mime="text/csv",
     )
+else:
+    st.info("Enter at least one species with 1 or more individuals in any plot above to compute results.")
 
 st.divider()
 st.caption("© 2026 | Developed by **Venzer Jay P. Penute**")
